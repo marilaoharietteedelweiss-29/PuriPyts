@@ -29,7 +29,7 @@ From source:
 ```bash
 git clone https://github.com/marilaoharietteedelweiss-29/PuriPyts.git
 cd PuriPyts
-pip install -r requirements.txt
+pip install -r requirements.txt   # or: pip install -e .
 ```
 
 **Requirements:** Python 3.8+, pandas, numpy
@@ -138,7 +138,8 @@ clean_df = normalizer.clean(df)
 ### CleaningPipeline and CleaningReport
 
 ```python
-from puripyts import CleaningPipeline, DuplicateRemover, MissingValueHandler
+from puripyts import (CleaningPipeline, DuplicateRemover,
+                      MissingValueHandler, TextNormalizer)
 
 pipeline = CleaningPipeline([DuplicateRemover(), MissingValueHandler()])
 pipeline = pipeline + TextNormalizer()   # add a cleaner with +
@@ -151,13 +152,52 @@ print(pipeline.report.summary())         # summary as a DataFrame
 
 ---
 
-## Running the Demo
+## Running the Demos
 
 ```bash
-python demo.py
+python demo.py                                # quick tour of everything
+python examples/01_individual_cleaners.py     # every strategy and option of each cleaner
+python examples/02_pipeline_and_report.py     # pipeline, report, and saving the result
+python examples/03_custom_cleaner.py          # write your own cleaner by inheriting BaseCleaner
+python examples/04_error_handling.py          # what happens when you pass bad input
 ```
 
-The demo cleans a small messy dataset, shows each cleaner on its own, runs the full pipeline, and demonstrates the library's OOP features.
+The scripts use the sample file `data/sample_messy.csv`.
+
+---
+
+## Running the Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest                      # run all tests
+pytest --cov=puripyts       # with a coverage report
+```
+
+The test suite has one file per class (`tests/test_missing.py`, `tests/test_outliers.py`, ...), integration tests that run the full pipeline on a CSV file, and smoke tests that run every demo script.
+
+---
+
+## Extending PuriPyts
+
+Add a new cleaner by inheriting from `BaseCleaner` and overriding `clean()`. It then works in a `CleaningPipeline` with no other changes. See `examples/03_custom_cleaner.py`.
+
+```python
+from puripyts import BaseCleaner
+
+class ColumnDropper(BaseCleaner):
+    def __init__(self, columns):
+        super().__init__()
+        self._columns = list(columns)
+
+    def _params(self):
+        return {"columns": self._columns}
+
+    def clean(self, df):
+        self._check_df(df)
+        self._record(len(self._columns), f"Dropped {self._columns}")
+        return df.drop(columns=self._columns)
+```
 
 ---
 
@@ -197,9 +237,16 @@ PuriPyts/
 │   ├── text.py          # TextNormalizer
 │   ├── pipeline.py      # CleaningPipeline
 │   └── report.py        # CleaningReport
+├── tests/               # pytest unit, integration, and smoke tests
+├── examples/            # demonstration scripts
+├── data/
+│   └── sample_messy.csv # sample dataset used by the demos
 ├── demo.py
-├── README.md
-└── requirements.txt
+├── pyproject.toml       # package metadata and pytest settings
+├── requirements.txt
+├── requirements-dev.txt
+├── LICENSE
+└── README.md
 ```
 
 ---
