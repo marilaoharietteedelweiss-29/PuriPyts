@@ -13,11 +13,12 @@ def test_all_exports_exist():
         assert hasattr(puripyts, name), name
 
 
-def test_seven_classes_exported():
+def test_nine_classes_exported():
     classes = [n for n in puripyts.__all__ if n[0].isupper()]
     assert sorted(classes) == sorted([
         "BaseCleaner", "MissingValueHandler", "DuplicateRemover",
         "OutlierHandler", "TextNormalizer", "CleaningPipeline", "CleaningReport",
+        "CleaningHistory", "CleaningStep",
     ])
 
 
