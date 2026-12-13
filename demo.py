@@ -8,6 +8,7 @@ import pandas as pd
 
 import puripyts
 from puripyts import (
+    CleaningHistory,
     CleaningPipeline,
     DuplicateRemover,
     MissingValueHandler,
@@ -83,6 +84,22 @@ def main():
     print("call as function:", len(DuplicateRemover()(df)), "rows")
     print("protected attr:  ", "strategy =", missing.strategy, "(read-only property)")
     print("inheritance:     ", isinstance(missing, puripyts.BaseCleaner))
+
+    section("5. CleaningHistory: undo, replay, and diff")
+    history = CleaningHistory()
+    history.apply(TextNormalizer(columns=["city"], case="title"), df)
+    history.apply(DuplicateRemover(subset=["name", "city"]))
+    history.apply(MissingValueHandler(strategy="median"))
+    print(f"steps applied:   {len(history)}")
+    for step in history:
+        print("  -", step)
+
+    restored = history.undo_last()
+    print(f"after undo_last(): {len(history)} step(s) left, {len(restored)} rows")
+
+    replayed = history.replay(df.copy())
+    print("replay() on a copy matches the original run:", replayed == history)
+    print("inheritance:     ", isinstance(history, CleaningPipeline))
 
 
 if __name__ == "__main__":

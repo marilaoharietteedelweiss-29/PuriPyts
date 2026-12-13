@@ -1,18 +1,16 @@
 # PuriPyts
 
-**A Python library that purifies messy data.**
+**A Python library that makes cleaning pandas data reversible and auditable.**
 
-PuriPyts is an object-oriented data cleaning library for pandas DataFrames. It handles missing values, duplicate rows, outliers, and messy text through reusable cleaner classes that can be used on their own or chained together in a single pipeline, with a report that shows exactly what changed.
+PuriPyts wraps common pandas cleaning actions — filling missing values, removing duplicates, handling outliers, normalizing text — as object-oriented cleaner classes, the same way most cleaning libraries do. What it adds on top is the part pandas' own maintainers explicitly chose *not* to build into pandas itself: a **history** of every cleaning step that can be **undone**, **rolled back to any earlier point**, **replayed** on a new dataset, and **diffed** against another run, with a plain-language report of what changed at every step.
 
 ---
 
 ## Features
 
-- **Missing value handling:** fill or drop missing values.
-- **Duplicate removal:** remove repeated rows.
-- **Outlier handling:** detect and remove or cap extreme values.
-- **Text normalization:** fix spacing and letter case in text.
+- **Missing value handling, duplicate removal, outlier handling, text normalization:** the underlying cleaners, each a reusable class.
 - **Cleaning pipeline and report:** run cleaners in order and summarize the changes.
+- **Cleaning history (undo, undo-to-a-step, replay, diff):** the same cleaners, wrapped so every step can be undone, rolled back to, replayed on new data, or compared against another run — see [Undo, Replay, and Diff](#undo-replay-and-diff-cleaninghistory) below.
 
 ---
 
@@ -152,6 +150,39 @@ print(pipeline.report.summary())         # summary as a DataFrame
 
 ---
 
+## Undo, Replay, and Diff (CleaningHistory)
+
+A `CleaningPipeline` tells you what changed; a `CleaningHistory` lets you *undo* it. It is a `CleaningPipeline` (same `add`, `+`, `len`, iteration) that additionally snapshots the data before every step, so a run can be stepped backward, replayed on new data, or compared against another run.
+
+```python
+from puripyts import CleaningHistory, DuplicateRemover, MissingValueHandler, TextNormalizer
+
+history = CleaningHistory()
+history.apply(TextNormalizer(columns=["city"], case="title"), df)
+history.apply(DuplicateRemover(subset=["name", "city"]))
+history.apply(MissingValueHandler(strategy="median"))
+
+print(len(history))          # 3
+print(history[1])            # DuplicateRemover(...) -> Removed 1 duplicate row(s)
+print(history.report())      # the same step-by-step report as CleaningPipeline
+
+clean_df = history.undo_last()      # back to right after TextNormalizer + DuplicateRemover
+clean_df = history.undo_to(1)       # back to right after just TextNormalizer
+
+history.apply(MissingValueHandler(strategy="median"))  # re-apply
+replayed = history.replay(next_months_df)  # run the exact same steps on a different file
+print(replayed == history)                 # True: same cleaners, same settings, same order
+
+mismatches = history.diff(some_other_history)  # [(step, this_step, other_step), ...]
+```
+
+- **Why this exists:** pandas' own maintainers closed a 2025 feature request for Git-like DataFrame undo/versioning as "out of scope," and no actively-maintained Python library fills that gap end-to-end. `CleaningHistory` is PuriPyts's answer — not another wrapper around `fillna()`/`drop_duplicates()`, but a capability pandas deliberately doesn't provide.
+- **How undo works:** each step stores a snapshot of the data from right before it ran. `undo_last()`/`undo_to(n)` restore that snapshot rather than trying to mathematically reverse the operation — simple and always correct, at the cost of memory for large DataFrames (an explicit, documented tradeoff, not an oversight).
+- **`replay(df)`** re-runs the same sequence of cleaners on a different DataFrame — handy for repeating a cleaning run on next month's export without rebuilding it by hand.
+- **`diff(other)`** compares two histories step by step and reports exactly where they disagree (e.g. one run used `strategy="median"` and the other `strategy="mode"`).
+
+---
+
 ## Running the Demos
 
 ```bash
@@ -160,6 +191,7 @@ python examples/01_individual_cleaners.py     # every strategy and option of eac
 python examples/02_pipeline_and_report.py     # pipeline, report, and saving the result
 python examples/03_custom_cleaner.py          # write your own cleaner by inheriting BaseCleaner
 python examples/04_error_handling.py          # what happens when you pass bad input
+python examples/05_history_and_undo.py        # CleaningHistory: undo, undo-to-a-step, replay, diff
 ```
 
 The scripts use the sample file `data/sample_messy.csv`.
@@ -212,15 +244,20 @@ Handler        Remover        Handler        Normalizer
 
 CleaningPipeline ◆── contains ──> BaseCleaner (1..*)
 CleaningPipeline ◆── has ───────> CleaningReport
+         ▲
+         │ (inherits)
+CleaningHistory ◆── contains ──> CleaningStep (1..*)
+CleaningStep     ◆── has ───────> BaseCleaner (the cleaner that ran)
+                 ◆── has ───────> a before-step DataFrame snapshot
 ```
 
 | OOP Concept | How PuriPyts Applies It |
 |---|---|
-| **Encapsulation** | Protected attributes (`_strategy`, `_log`, ...) read through `@property` accessors |
-| **Inheritance** | All four cleaners extend the abstract `BaseCleaner` |
-| **Polymorphism** | Each cleaner overrides `clean()`; the pipeline runs any cleaner the same way; `+` is overloaded |
-| **Dunder methods** | `__repr__`, `__eq__`, `__call__`, `__add__`, `__len__`, `__iter__`, `__getitem__`, `__str__` |
-| **Composition** | `CleaningPipeline` contains cleaners and a `CleaningReport` |
+| **Encapsulation** | Protected attributes (`_strategy`, `_log`, `_steps`, ...) read through `@property` accessors |
+| **Inheritance** | All four cleaners extend the abstract `BaseCleaner`; `CleaningHistory` extends `CleaningPipeline` |
+| **Polymorphism** | Each cleaner overrides `clean()`; the pipeline/history runs any cleaner the same way; `+` is overloaded |
+| **Dunder methods** | `__repr__`, `__eq__`, `__call__`, `__add__`, `__len__`, `__iter__`, `__getitem__`, `__str__` (across `BaseCleaner`, `CleaningPipeline`, `CleaningReport`, `CleaningHistory`, and `CleaningStep`) |
+| **Composition** | `CleaningPipeline` contains cleaners and a `CleaningReport`; `CleaningHistory` contains `CleaningStep` objects; each `CleaningStep` contains the cleaner it ran plus a data snapshot |
 
 ---
 
@@ -236,6 +273,7 @@ PuriPyts/
 │   ├── outliers.py      # OutlierHandler
 │   ├── text.py          # TextNormalizer
 │   ├── pipeline.py      # CleaningPipeline
+│   ├── history.py       # CleaningHistory, CleaningStep (undo / replay / diff)
 │   └── report.py        # CleaningReport
 ├── tests/               # pytest unit, integration, and smoke tests
 ├── examples/            # demonstration scripts
