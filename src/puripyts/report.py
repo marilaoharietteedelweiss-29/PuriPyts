@@ -10,8 +10,8 @@ import pandas as pd
 
 class CleaningReport:
     """Holds one entry per cleaning step. Filled in automatically by
-    CleaningPipeline / CleaningHistory as they run - you don't normally
-    build or call .record() on this yourself.
+    CleaningHistory as it runs - you don't normally build or call
+    .record() on this yourself.
     """
 
     def __init__(self):

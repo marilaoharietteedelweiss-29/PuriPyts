@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "puripyts"
 version = "1.0.0"
-description = "A data cleaning library with hand-rolled fuzzy matching, outlier detection, and undo/replay for pandas DataFrames, plus basic unstructured text cleaning."
+description = "A data cleaning library with hand-rolled fuzzy matching, date ambiguity detection, and undo/replay for pandas DataFrames, plus basic unstructured text cleaning."
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "MIT" }
@@ -15,7 +15,7 @@ authors = [
     { name = "Vince Reyland C. Valmoria" },
     { name = "Joven P. Cabañez" },
 ]
-keywords = ["data cleaning", "pandas", "fuzzy matching", "outliers", "undo", "oop"]
+keywords = ["data cleaning", "pandas", "fuzzy matching", "undo", "oop"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",

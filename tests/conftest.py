@@ -19,15 +19,6 @@ def messy_df():
 
 
 @pytest.fixture
-def numbers_df():
-    """Numeric data with one clear outlier (100) in column x."""
-    return pd.DataFrame({
-        "x": [10, 11, 12, 13, 14, 15, 16, 17, 18, 100],
-        "y": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
-    })
-
-
-@pytest.fixture
 def dates_df():
     """Mix of unambiguous and genuinely ambiguous date strings."""
     return pd.DataFrame({

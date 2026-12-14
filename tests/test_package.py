@@ -19,11 +19,9 @@ def test_expected_classes_are_exported():
     classes = [n for n in puripyts.__all__ if n[0].isupper()]
     assert sorted(classes) == sorted([
         "BaseCleaner", "StringMatcher",
-        "NearDuplicateDetector", "CategoryNormalizer",
-        "OutlierDetector", "IQROutlierDetector", "ZScoreOutlierDetector",
-        "MissingValueImputer", "DateAmbiguityScanner",
+        "NearDuplicateDetector", "CategoryNormalizer", "DateAmbiguityScanner",
         "MojibakeFixer", "MarkupStripper",
-        "CleaningPipeline", "CleaningHistory", "CleaningStep", "CleaningReport",
+        "CleaningHistory", "CleaningStep", "CleaningReport",
     ])
 
 

@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pandas as pd
 
-from puripyts import BaseCleaner, CleaningPipeline, NearDuplicateDetector
+from puripyts import BaseCleaner, CleaningHistory, NearDuplicateDetector
 
 
 class ColumnDropper(BaseCleaner):
@@ -18,8 +18,7 @@ class ColumnDropper(BaseCleaner):
 
     This is here to show that you don't have to use any of the built-in
     cleaners - anything that extends BaseCleaner and implements clean()
-    will work in a CleaningPipeline / CleaningHistory without changing
-    anything else.
+    will work in a CleaningHistory without changing anything else.
     """
 
     def __init__(self, columns, name=None):
@@ -46,13 +45,13 @@ def main():
     })
     print("Before:", list(df.columns))
 
-    pipeline = CleaningPipeline([
+    history = CleaningHistory([
         ColumnDropper(["internal_notes"]),
         NearDuplicateDetector(subset=["name"], threshold=0.85),
     ])
-    out = pipeline.run(df)
+    out = history.run(df)
     print("After:", list(out.columns), "-", len(out), "row(s)")
-    print(pipeline.report)
+    print(history.report())
 
 
 if __name__ == "__main__":

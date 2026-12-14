@@ -1,29 +1,32 @@
 """
-CleaningHistory - the part of this project that pandas itself deliberately
-doesn't do.
+CleaningHistory - runs a list of cleaners on a DataFrame, and remembers
+everything well enough to undo it, replay the whole sequence on a new
+DataFrame, or compare two runs. This is the part of this project that
+pandas itself deliberately doesn't do.
 
-A regular CleaningPipeline cleans your data and tells you what it did, but
-once it's done running, that's it - there's no way to undo a step, re-run
-the same steps on a different file, or check whether two cleaning runs did
-the same thing. We looked into this before building it: pandas'
-maintainers actually closed a GitHub issue asking for Git-like undo in
-pandas, saying it's out of scope for the core library. So this is our
-attempt at that missing feature, built on top of our own cleaners.
+A plain chain of cleaners (something like `.pipe()`) cleans your data and
+tells you what it did, but once it's done running, that's it - there's no
+way to undo a step, re-run the same steps on a different file, or check
+whether two cleaning runs did the same thing. We looked into this before
+building it: pandas' maintainers actually closed a GitHub issue asking for
+Git-like undo in pandas, saying it's out of scope for the core library.
+So this is our attempt at that missing feature, built on top of our own
+cleaners.
 
 How undo actually works: before each cleaner runs, we save a copy of the
 DataFrame as it was right then. Undoing a step just means throwing away
 whatever happened and going back to that saved copy. We thought about
 trying to mathematically reverse each operation instead (e.g. figuring out
-exactly which rows DuplicateRemover removed and re-inserting them) but
-that gets complicated fast and is easy to get subtly wrong, so we went
-with "just keep a snapshot" - simpler, and it's always correct no matter
-what the cleaner actually did internally. The tradeoff is memory: if your
-DataFrame is huge, keeping a snapshot per step adds up. Fine for the sizes
-of data this project is meant to handle.
+exactly which rows got removed and re-inserting them) but that gets
+complicated fast and is easy to get subtly wrong, so we went with "just
+keep a snapshot" - simpler, and it's always correct no matter what the
+cleaner actually did internally. The tradeoff is memory: if your DataFrame
+is huge, keeping a snapshot per step adds up. Fine for the sizes of data
+this project is meant to handle.
 """
 
 from .base import BaseCleaner
-from .pipeline import CleaningPipeline
+from .report import CleaningReport
 
 
 class CleaningStep:
@@ -86,17 +89,18 @@ class CleaningStep:
     __hash__ = None
 
 
-class CleaningHistory(CleaningPipeline):
-    """Like CleaningPipeline, but remembers every step well enough to undo
-    it, replay the whole sequence on a new DataFrame, or compare two runs.
-
-    Since it extends CleaningPipeline, everything that works on a regular
-    pipeline (add, +, len, looping over cleaners) still works here too.
+class CleaningHistory:
+    """Holds a list of cleaners (composition) and a CleaningReport (also
+    composition), runs them in order through the BaseCleaner interface
+    without caring what specific cleaner any of them actually is (that's
+    the polymorphism part) - and on top of that, remembers every step well
+    enough to undo it, replay it on new data, or diff it against another
+    history.
 
     Example:
         history = CleaningHistory()
         clean_df = history.apply(MarkupStripper(), raw_df)
-        clean_df = history.apply(MissingValueImputer(strategy="median"))
+        clean_df = history.apply(CategoryNormalizer("status"))
         len(history)                     # 2
         history[0]                       # MarkupStripper(...) -> Stripped markup from N value(s)
         clean_df = history.undo_last()   # back to right after MarkupStripper
@@ -104,9 +108,16 @@ class CleaningHistory(CleaningPipeline):
     """
 
     def __init__(self, cleaners=None):
-        super().__init__(cleaners)
+        self._cleaners = []
+        self._report = CleaningReport()
         self._steps = []
         self._current = None
+        for cleaner in cleaners or []:
+            self.add(cleaner)
+
+    @property
+    def cleaners(self):
+        return list(self._cleaners)
 
     @property
     def steps(self):
@@ -116,6 +127,13 @@ class CleaningHistory(CleaningPipeline):
     def current(self):
         """The data after every step applied so far. None if nothing's run yet."""
         return self._current
+
+    def add(self, cleaner):
+        """Add a cleaner to the end of the list. Returns self so calls can chain."""
+        if not isinstance(cleaner, BaseCleaner):
+            raise TypeError(f"only BaseCleaner objects can be added, got {type(cleaner).__name__}")
+        self._cleaners.append(cleaner)
+        return self
 
     def apply(self, cleaner, df=None):
         """Run one cleaner and save a step we can undo later.
@@ -143,7 +161,12 @@ class CleaningHistory(CleaningPipeline):
         return self._current
 
     def run(self, df):
-        """Same idea as CleaningPipeline.run(), but keeps steps so undo/replay work afterwards."""
+        """Run every cleaner currently in the list, in order, on a fresh DataFrame.
+
+        Equivalent to calling apply() once per cleaner already added - the
+        difference is this starts a brand new run, wiping any steps/undo
+        history from before.
+        """
         BaseCleaner._check_df(df)
         self._steps = []
         self._report.clear()
@@ -175,7 +198,7 @@ class CleaningHistory(CleaningPipeline):
         """Re-run the same sequence of cleaners on a different DataFrame.
 
         Handy for e.g. cleaning next month's export the same way you
-        cleaned this month's, without rebuilding the pipeline by hand.
+        cleaned this month's, without rebuilding the sequence by hand.
         Returns a brand new CleaningHistory - this one is left alone.
         """
         replayed = CleaningHistory()
@@ -184,7 +207,7 @@ class CleaningHistory(CleaningPipeline):
         return replayed
 
     def report(self):
-        """Same report format as CleaningPipeline, built from the steps still in this history."""
+        """The run's report, formatted as a printable string."""
         return str(self._report)
 
     def diff(self, other):
@@ -213,6 +236,15 @@ class CleaningHistory(CleaningPipeline):
                 step.cleaner.name, step.rows_before, step.rows_after,
                 changes=step.rows_affected, details=step.message,
             )
+
+    def __add__(self, other):
+        """history + cleaner or history + history -> a new, longer CleaningHistory
+        (original unchanged, and nothing has actually run yet on the new one)."""
+        if isinstance(other, CleaningHistory):
+            return CleaningHistory(self._cleaners + other._cleaners)
+        if isinstance(other, BaseCleaner):
+            return CleaningHistory(self._cleaners + [other])
+        return NotImplemented
 
     def __eq__(self, other):
         """Two histories are equal if they ran the exact same steps, in the same order."""
