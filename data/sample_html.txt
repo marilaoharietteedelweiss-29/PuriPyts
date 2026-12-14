@@ -1,0 +1,11 @@
+<html>
+<body>
+  <!-- scraped review, > symbols show up in the text itself sometimes -->
+  <h1>Caf&eacute; Reviews</h1>
+  <p>Great place, the staff was <b>super</b> nice. Rating: 5 &gt; 4 any day.</p>
+  <p>Some of the text got mangled during export: cafÃ© and naÃ¯ve both show up wrong.</p>
+  <a title="see more -> here">Read more</a>
+  <script>trackClick('review-page');</script>
+  <style>.review { color: #333; }</style>
+</body>
+</html>
