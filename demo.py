@@ -10,10 +10,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 import pandas as pd
 
-from puripyts import (CategoryNormalizer, CleaningHistory, CleaningPipeline,
-                      DateAmbiguityScanner, IQROutlierDetector, MarkupStripper,
-                      MissingValueImputer, MojibakeFixer, NearDuplicateDetector,
-                      ZScoreOutlierDetector)
+from puripyts import (CategoryNormalizer, CleaningHistory, DateAmbiguityScanner,
+                      MarkupStripper, MojibakeFixer, NearDuplicateDetector)
 
 
 def section(title):
@@ -24,7 +22,7 @@ def section(title):
 
 
 def main():
-    """Run through structured cleaning, pipelines, history, and text cleaning."""
+    """Run through structured cleaning, history, and text cleaning."""
     df = pd.read_csv("data/sample_messy.csv", keep_default_na=False, na_values=[""])
 
     section("1. The raw, messy data")
@@ -36,28 +34,24 @@ def main():
     print(f"NearDuplicateDetector: {len(df)} rows -> {len(after_dedup)} rows")
 
     normalizer = CategoryNormalizer("status")
-    after_status = normalizer.clean(after_dedup)
+    normalizer.clean(after_dedup)
     print(f"CategoryNormalizer mapped: {normalizer.mapping}")
 
-    outliers = ZScoreOutlierDetector(columns=["score"])
-    print(f"ZScoreOutlierDetector flags: {outliers.detect(after_status)['score'].sum()} row(s)")
-
-    section("3. CleaningPipeline - chain several cleaners, get one report")
-    pipeline = CleaningPipeline([
+    section("3. CleaningHistory - run a sequence of cleaners, get one report")
+    history = CleaningHistory([
         NearDuplicateDetector(subset=["name"], threshold=0.85),
-        IQROutlierDetector(columns=["score"]),
-        MissingValueImputer(strategy="median", columns=["age", "score"]),
+        CategoryNormalizer("status"),
     ])
-    clean_df = pipeline.run(df)
-    print(pipeline.report)
+    history.run(df)
+    print(history.report())
 
-    section("4. CleaningHistory - the same pipeline, but undoable")
-    history = CleaningHistory()
-    history.apply(NearDuplicateDetector(subset=["name"], threshold=0.85), df)
-    history.apply(MissingValueImputer(strategy="median", columns=["age", "score"]))
-    print(f"{len(history)} step(s) applied")
-    history.undo_last()
-    print(f"after undo_last(): {len(history)} step(s), {len(history.current)} rows")
+    section("4. CleaningHistory - undo a step")
+    history2 = CleaningHistory()
+    history2.apply(NearDuplicateDetector(subset=["name"], threshold=0.85), df)
+    history2.apply(CategoryNormalizer("status"))
+    print(f"{len(history2)} step(s) applied")
+    history2.undo_last()
+    print(f"after undo_last(): {len(history2)} step(s), {len(history2.current)} rows")
 
     section("5. Unstructured text cleaning")
     messy_text = "cafÃ© was lovely, <b>would</b> go again &amp; again"

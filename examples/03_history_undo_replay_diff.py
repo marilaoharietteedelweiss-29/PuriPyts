@@ -1,7 +1,7 @@
 """Demo 3: CleaningHistory - undo, undo-to-a-step, replay, and diff.
 
-This is the feature that's actually new compared to just chaining
-cleaners in a CleaningPipeline - see the README for why we built this.
+This is the feature that's actually new compared to just running a list
+of cleaners in sequence - see the README for why we built this.
 
 Run from the project root:  python examples/03_history_undo_replay_diff.py
 """
@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pandas as pd
 
-from puripyts import CleaningHistory, IQROutlierDetector, MissingValueImputer, NearDuplicateDetector
+from puripyts import CategoryNormalizer, CleaningHistory, DateAmbiguityScanner, NearDuplicateDetector
 
 DATA = os.path.join(os.path.dirname(__file__), "..", "data", "sample_messy.csv")
 
@@ -25,8 +25,8 @@ def main():
 
     history = CleaningHistory()
     history.apply(NearDuplicateDetector(subset=["name"], threshold=0.85), df)
-    history.apply(IQROutlierDetector(columns=["score"]))
-    history.apply(MissingValueImputer(strategy="median", columns=["age", "score"]))
+    history.apply(CategoryNormalizer("status"))
+    history.apply(DateAmbiguityScanner("signup_date", assume="day_first"))
 
     print(f"\nSteps applied: {len(history)}")
     for i, step in enumerate(history):
@@ -41,17 +41,17 @@ def main():
     restored = history.undo_to(1)
     print(f"{len(history)} step(s) left, {len(restored)} rows")
 
-    history.apply(MissingValueImputer(strategy="median", columns=["age", "score"]))
+    history.apply(DateAmbiguityScanner("signup_date", assume="day_first"))
 
     print("\n-- replay() on a fresh copy of the same data --")
     replayed = history.replay(df.copy())
     print(f"replayed has {len(replayed)} step(s), matches original: {replayed == history}")
 
-    print("\n-- diff() against a history that used a different strategy --")
-    # same two steps as the ORIGINAL run, so the only real difference is strategy
+    print("\n-- diff() against a history that used a different assumption --")
+    # same two steps as the ORIGINAL run, so the only real difference is the assumption
     different = CleaningHistory()
     different.apply(NearDuplicateDetector(subset=["name"], threshold=0.85), df)
-    different.apply(MissingValueImputer(strategy="mode", columns=["age", "score"]))  # different on purpose
+    different.apply(DateAmbiguityScanner("signup_date", assume="month_first"))  # different on purpose
 
     mismatches = history.diff(different)
     print(f"{len(mismatches)} mismatch(es) found (comparing against the 2-step version above):")

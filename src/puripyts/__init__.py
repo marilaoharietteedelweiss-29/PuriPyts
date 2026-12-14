@@ -1,15 +1,16 @@
 """
 PuriPyts - a data cleaning library for our OOP final project.
 
-The short version of what's in here:
+We trimmed this down to the features we can actually defend as original
+(cut a couple of things, like missing-value filling, that were really
+just our own dropna/fillna with extra steps). What's left:
   - StringMatcher: our own fuzzy string comparison (Levenshtein + Jaccard),
     reused by NearDuplicateDetector and CategoryNormalizer
   - Structured-data cleaners: NearDuplicateDetector, CategoryNormalizer,
-    IQROutlierDetector, ZScoreOutlierDetector, MissingValueImputer,
     DateAmbiguityScanner
   - Unstructured-text cleaners: MojibakeFixer, MarkupStripper
-  - CleaningPipeline / CleaningHistory / CleaningReport: chain cleaners
-    together, and (new in this version) undo/replay/diff a cleaning run
+  - CleaningHistory / CleaningReport: run cleaners in sequence, with
+    undo/replay/diff on top - our headline feature
 
 See the README for the actual OOP breakdown (inheritance, composition,
 etc) - didn't want to repeat all of that in a module docstring too.
@@ -23,9 +24,6 @@ from .encoding import MojibakeFixer
 from .history import CleaningHistory, CleaningStep
 from .markup import MarkupStripper
 from .matching import StringMatcher
-from .missing import MissingValueImputer
-from .outliers import IQROutlierDetector, OutlierDetector, ZScoreOutlierDetector
-from .pipeline import CleaningPipeline
 from .report import CleaningReport
 
 __version__ = "1.0.0"
@@ -35,14 +33,9 @@ __all__ = [
     "StringMatcher",
     "NearDuplicateDetector",
     "CategoryNormalizer",
-    "OutlierDetector",
-    "IQROutlierDetector",
-    "ZScoreOutlierDetector",
-    "MissingValueImputer",
     "DateAmbiguityScanner",
     "MojibakeFixer",
     "MarkupStripper",
-    "CleaningPipeline",
     "CleaningHistory",
     "CleaningStep",
     "CleaningReport",

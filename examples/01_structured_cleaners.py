@@ -10,8 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pandas as pd
 
-from puripyts import (CategoryNormalizer, DateAmbiguityScanner, IQROutlierDetector,
-                      MissingValueImputer, NearDuplicateDetector, ZScoreOutlierDetector)
+from puripyts import CategoryNormalizer, DateAmbiguityScanner, NearDuplicateDetector
 
 DATA = os.path.join(os.path.dirname(__file__), "..", "data", "sample_messy.csv")
 
@@ -35,19 +34,6 @@ def main():
     clean_status = normalizer.clean(df)
     print(clean_status[["status"]].drop_duplicates())
     print("What got mapped to what:", normalizer.mapping)
-
-    print("\n--- IQROutlierDetector vs ZScoreOutlierDetector on 'score' ---")
-    iqr = IQROutlierDetector(columns=["score"])
-    z = ZScoreOutlierDetector(columns=["score"], threshold=2.0)
-    print("IQR bounds:   ", iqr.get_bounds(df["score"]))
-    print("Z-score bounds:", z.get_bounds(df["score"]))
-    print("IQR flags outlier at index 8:", iqr.detect(df)["score"].iloc[8])
-
-    print("\n--- MissingValueImputer ---")
-    imputer = MissingValueImputer(strategy="median", columns=["age", "score"])
-    print("Missing before:\n", imputer.count_missing(df))
-    filled = imputer.clean(df)
-    print("Missing after:\n", filled[["age", "score"]].isna().sum())
 
     print("\n--- DateAmbiguityScanner ---")
     scanner = DateAmbiguityScanner("signup_date", assume="day_first")

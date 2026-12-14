@@ -1,11 +1,11 @@
 """
 The parent class every cleaner in this package is built on.
 
-Everything that "cleans" a DataFrame (fixes dates, strips outliers, fixes
-encoding, whatever) extends BaseCleaner. That's what lets a CleaningPipeline
-run a list of totally different cleaners without caring what each one
-actually does internally - it just calls .clean(df) on each one and trusts
-the result.
+Everything that "cleans" a DataFrame (fixes dates, matches near-duplicates,
+fixes encoding, whatever) extends BaseCleaner. That's what lets a
+CleaningHistory run a list of totally different cleaners without caring
+what each one actually does internally - it just calls .clean(df) on each
+one and trusts the result.
 """
 
 from abc import ABC, abstractmethod
@@ -88,7 +88,7 @@ class BaseCleaner(ABC):
         return self.clean(df)
 
     def __repr__(self):
-        """e.g. "MissingValueImputer(strategy='mean', ...)" - built from _params()."""
+        """e.g. "CategoryNormalizer(column='status', ...)" - built from _params()."""
         args = ", ".join(f"{k}={v!r}" for k, v in self._params().items())
         return f"{self.__class__.__name__}({args})"
 
