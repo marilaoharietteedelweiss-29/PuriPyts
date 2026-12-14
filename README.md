@@ -1,307 +1,179 @@
 # PuriPyts
 
-**A Python library that makes cleaning pandas data reversible and auditable.**
+A data-cleaning library for pandas DataFrames, built for our OOP final project.
 
-PuriPyts wraps common pandas cleaning actions — filling missing values, removing duplicates, handling outliers, normalizing text — as object-oriented cleaner classes, the same way most cleaning libraries do. What it adds on top is the part pandas' own maintainers explicitly chose *not* to build into pandas itself: a **history** of every cleaning step that can be **undone**, **rolled back to any earlier point**, **replayed** on a new dataset, and **diffed** against another run, with a plain-language report of what changed at every step.
+The short version of why this exists: most "data cleaning" packages are thin
+wrappers around things pandas already does (`.drop_duplicates()`,
+`.fillna()`, `.quantile()`...). We wanted something we could actually explain
+line-by-line if our instructor asked "how does this work under the hood?",
+so almost every cleaner in here is built on an algorithm we wrote ourselves
+instead of calling the pandas one-liner. We also kept (and rebuilt) our
+undo/replay/diff history system from the previous version, because that part
+genuinely isn't something we found in other cleaning libraries.
 
----
+## What's actually different here
+
+| Instead of...                          | We wrote...                                                              |
+|-----------------------------------------|---------------------------------------------------------------------------|
+| `df.drop_duplicates()`                  | fuzzy matching with our own Levenshtein + Jaccard implementation, so `"Ana Cruz"` and `"ana cruz "` count as duplicates even without being byte-identical |
+| manually fixing category typos          | `CategoryNormalizer` clusters messy spellings (`"N/A"`, `"n/a"`, `"Not Applicable"`...) and figures out the most common one automatically |
+| `df.quantile()` / `df.std()`            | our own percentile (linear interpolation), mean, and std functions, used by the outlier detectors |
+| guessing `MM/DD` vs `DD/MM`             | `DateAmbiguityScanner` flags dates that are *genuinely* unresolvable instead of silently picking one |
+| `ftfy` (a whole library) for mojibake   | a scaled-down version of the same idea: try re-encoding, score how "broken" the text looks, keep whichever is cleaner |
+| `re.sub('<[^>]+>', '', text)` for HTML  | a hand-written character state machine, because that regex breaks the moment an attribute contains a `>` (e.g. `<a title="click -> here">`) |
+
+None of this is meant to replace pandas - we're not reimplementing a
+DataFrame. It's specifically the *cleaning logic* that's hand-rolled.
 
 ## Features
 
-- **Missing value handling, duplicate removal, outlier handling, text normalization:** the underlying cleaners, each a reusable class.
-- **Cleaning pipeline and report:** run cleaners in order and summarize the changes.
-- **Cleaning history (undo, undo-to-a-step, replay, diff):** the same cleaners, wrapped so every step can be undone, rolled back to, replayed on new data, or compared against another run — see [Undo, Replay, and Diff](#undo-replay-and-diff-cleaninghistory) below.
+**Structured data**
+- `NearDuplicateDetector` - fuzzy duplicate detection (not just exact matches)
+- `CategoryNormalizer` - auto-clusters messy category spellings into one canonical value
+- `IQROutlierDetector` / `ZScoreOutlierDetector` - two different outlier strategies, same interface
+- `MissingValueImputer` - mean/median/mode/constant/drop, computed by hand
+- `DateAmbiguityScanner` - flags dates where the format genuinely can't be determined
 
----
+**Unstructured text**
+- `MojibakeFixer` - repairs "cafÃ©"-style encoding mistakes
+- `MarkupStripper` - strips HTML tags/comments/scripts/styles without a naive regex
+
+**Pipelines & history**
+- `CleaningPipeline` - chain cleaners together, get one combined report
+- `CleaningHistory` - everything a pipeline does, plus `undo_last()`,
+  `undo_to(step)`, `replay()` on new data, and `diff()` against another
+  history
+
+**Utility**
+- `StringMatcher` - the fuzzy-matching engine the cleaners above are built on top of (composition, not inheritance)
+- `CleaningReport` - the step-by-step log every pipeline run produces
 
 ## Installation
-
-From PyPI:
-
-```bash
-pip install puripyts
-```
-
-From source:
 
 ```bash
 git clone https://github.com/marilaoharietteedelweiss-29/PuriPyts.git
 cd PuriPyts
-pip install -r requirements.txt   # or: pip install -e .
+pip install -e .
 ```
 
-**Requirements:** Python 3.8+, pandas, numpy
-
----
-
-## Quick Start
+## Quick start
 
 ```python
 import pandas as pd
-from puripyts import (CleaningPipeline, MissingValueHandler,
-                      DuplicateRemover, OutlierHandler, TextNormalizer)
+from puripyts import CleaningPipeline, NearDuplicateDetector, MissingValueImputer, IQROutlierDetector
 
-df = pd.read_csv("your_data.csv")
+df = pd.read_csv("data/sample_messy.csv", keep_default_na=False, na_values=[""])
 
-pipeline = CleaningPipeline()
-pipeline.add(TextNormalizer(columns=["city"], case="title"))
-pipeline.add(DuplicateRemover(subset=["name", "city"]))
-pipeline.add(OutlierHandler(method="iqr", action="remove"))
-pipeline.add(MissingValueHandler(strategy="median"))
+pipeline = CleaningPipeline([
+    NearDuplicateDetector(subset=["name"], threshold=0.85),
+    IQROutlierDetector(columns=["score"]),
+    MissingValueImputer(strategy="median", columns=["age", "score"]),
+])
 
 clean_df = pipeline.run(df)
 print(pipeline.report)
 ```
 
-Output:
-
-```
-Cleaning Report
-------------------------------------------------------------
-1. TextNormalizer        Normalized 9 text value(s)
-2. DuplicateRemover      Removed 1 duplicate row(s)
-3. OutlierHandler        Removed 1 row(s) with outliers (iqr)
-4. MissingValueHandler   Filled 3 missing value(s) using 'median'
-------------------------------------------------------------
-Rows: 10 -> 8
-```
-
----
-
-## Usage
-
-Every cleaner has a `clean(df)` method that returns a cleaned **copy** of your data. Your original DataFrame is never changed.
-
-### MissingValueHandler
+Want undo/replay instead of a one-shot pipeline? Swap in `CleaningHistory`
+and use `.apply()` instead of building the whole list up front:
 
 ```python
-from puripyts import MissingValueHandler
-
-handler = MissingValueHandler(strategy="mean")
-print(handler.count_missing(df))   # missing values per column
-clean_df = handler.clean(df)
-```
-
-| Strategy | What it does |
-|---|---|
-| `"mean"` | Fills numeric columns with the column mean |
-| `"median"` | Fills numeric columns with the column median |
-| `"mode"` | Fills any column with its most common value |
-| `"constant"` | Fills with `fill_value` (required) |
-| `"drop"` | Removes rows with missing values |
-
-Use `columns=["age", "score"]` to clean only specific columns.
-
-### DuplicateRemover
-
-```python
-from puripyts import DuplicateRemover
-
-remover = DuplicateRemover(subset=["name"], keep="first")
-print(remover.find_duplicates(df))  # preview duplicates
-clean_df = remover.clean(df)
-```
-
-- `subset`: columns to compare (default: all columns)
-- `keep`: `"first"`, `"last"`, or `False` to remove every copy
-
-### OutlierHandler
-
-```python
-from puripyts import OutlierHandler
-
-handler = OutlierHandler(method="iqr", action="cap")
-print(handler.detect(df))               # True where a value is an outlier
-print(handler.get_bounds(df["score"]))  # (lower, upper) limits
-clean_df = handler.clean(df)
-```
-
-- `method`: `"iqr"` (default threshold 1.5) or `"zscore"` (default threshold 3.0)
-- `threshold`: how strict detection is
-- `action`: `"remove"` drops outlier rows, `"cap"` replaces outliers with the nearest limit
-
-### TextNormalizer
-
-```python
-from puripyts import TextNormalizer
-
-normalizer = TextNormalizer(columns=["city"], case="title")
-clean_df = normalizer.clean(df)
-# "  CEBU   city " -> "Cebu City"
-```
-
-- `case`: `"lower"`, `"upper"`, `"title"`, or `None` to keep the original case
-- `strip_spaces(series)` fixes spacing only, without changing case
-
-### CleaningPipeline and CleaningReport
-
-```python
-from puripyts import (CleaningPipeline, DuplicateRemover,
-                      MissingValueHandler, TextNormalizer)
-
-pipeline = CleaningPipeline([DuplicateRemover(), MissingValueHandler()])
-pipeline = pipeline + TextNormalizer()   # add a cleaner with +
-
-clean_df = pipeline.run(df)
-print(len(pipeline))                     # 3
-print(pipeline.report)                   # readable summary
-print(pipeline.report.summary())         # summary as a DataFrame
-```
-
----
-
-## Undo, Replay, and Diff (CleaningHistory)
-
-A `CleaningPipeline` tells you what changed; a `CleaningHistory` lets you *undo* it. It is a `CleaningPipeline` (same `add`, `+`, `len`, iteration) that additionally snapshots the data before every step, so a run can be stepped backward, replayed on new data, or compared against another run.
-
-```python
-from puripyts import CleaningHistory, DuplicateRemover, MissingValueHandler, TextNormalizer
+from puripyts import CleaningHistory
 
 history = CleaningHistory()
-history.apply(TextNormalizer(columns=["city"], case="title"), df)
-history.apply(DuplicateRemover(subset=["name", "city"]))
-history.apply(MissingValueHandler(strategy="median"))
+history.apply(NearDuplicateDetector(subset=["name"], threshold=0.85), df)
+history.apply(MissingValueImputer(strategy="median", columns=["age", "score"]))
 
-print(len(history))          # 3
-print(history[1])            # DuplicateRemover(...) -> Removed 1 duplicate row(s)
-print(history.report())      # the same step-by-step report as CleaningPipeline
-
-clean_df = history.undo_last()      # back to right after TextNormalizer + DuplicateRemover
-clean_df = history.undo_to(1)       # back to right after just TextNormalizer
-
-history.apply(MissingValueHandler(strategy="median"))  # re-apply
-replayed = history.replay(next_months_df)  # run the exact same steps on a different file
-print(replayed == history)                 # True: same cleaners, same settings, same order
-
-mismatches = history.diff(some_other_history)  # [(step, this_step, other_step), ...]
+history.undo_last()        # back out the last step
+history.replay(other_df)   # run the exact same steps on a different DataFrame
 ```
 
-- **Why this exists:** pandas' own maintainers closed a 2025 feature request for Git-like DataFrame undo/versioning as "out of scope," and no actively-maintained Python library fills that gap end-to-end. `CleaningHistory` is PuriPyts's answer — not another wrapper around `fillna()`/`drop_duplicates()`, but a capability pandas deliberately doesn't provide.
-- **How undo works:** each step stores a snapshot of the data from right before it ran. `undo_last()`/`undo_to(n)` restore that snapshot rather than trying to mathematically reverse the operation — simple and always correct, at the cost of memory for large DataFrames (an explicit, documented tradeoff, not an oversight).
-- **`replay(df)`** re-runs the same sequence of cleaners on a different DataFrame — handy for repeating a cleaning run on next month's export without rebuilding it by hand.
-- **`diff(other)`** compares two histories step by step and reports exactly where they disagree (e.g. one run used `strategy="median"` and the other `strategy="mode"`).
+See `demo.py` for a full tour, and `examples/` for each feature on its own:
 
----
+- [`examples/01_structured_cleaners.py`](examples/01_structured_cleaners.py)
+- [`examples/02_pipeline_and_report.py`](examples/02_pipeline_and_report.py)
+- [`examples/03_history_undo_replay_diff.py`](examples/03_history_undo_replay_diff.py)
+- [`examples/04_unstructured_text_cleaning.py`](examples/04_unstructured_text_cleaning.py)
+- [`examples/05_custom_cleaner.py`](examples/05_custom_cleaner.py)
 
-## Running the Demos
-
-```bash
-python demo.py                                # quick tour of everything
-python examples/01_individual_cleaners.py     # every strategy and option of each cleaner
-python examples/02_pipeline_and_report.py     # pipeline, report, and saving the result
-python examples/03_custom_cleaner.py          # write your own cleaner by inheriting BaseCleaner
-python examples/04_error_handling.py          # what happens when you pass bad input
-python examples/05_history_and_undo.py        # CleaningHistory: undo, undo-to-a-step, replay, diff
-```
-
-The scripts use the sample file `data/sample_messy.csv`.
-
----
-
-## Running the Tests
-
-```bash
-pip install -r requirements-dev.txt
-pytest                      # run all tests
-pytest --cov=puripyts       # with a coverage report
-```
-
-The test suite has one file per class (`tests/test_missing.py`, `tests/test_outliers.py`, ...), integration tests that run the full pipeline on a CSV file, and smoke tests that run every demo script.
-
----
-
-## Extending PuriPyts
-
-Add a new cleaner by inheriting from `BaseCleaner` and overriding `clean()`. It then works in a `CleaningPipeline` with no other changes. See `examples/03_custom_cleaner.py`.
-
-```python
-from puripyts import BaseCleaner
-
-class ColumnDropper(BaseCleaner):
-    def __init__(self, columns):
-        super().__init__()
-        self._columns = list(columns)
-
-    def _params(self):
-        return {"columns": self._columns}
-
-    def clean(self, df):
-        self._check_df(df)
-        self._record(len(self._columns), f"Dropped {self._columns}")
-        return df.drop(columns=self._columns)
-```
-
----
-
-## Class Design
+## Class design
 
 ```
-                 BaseCleaner (abstract)
-                         ▲
-     ┌──────────────┬────┴─────────┬──────────────┐
-MissingValue   Duplicate      Outlier        Text
-Handler        Remover        Handler        Normalizer
+BaseCleaner (ABC)
+ ├── NearDuplicateDetector     ──uses──> StringMatcher
+ ├── CategoryNormalizer        ──uses──> StringMatcher
+ ├── OutlierDetector (ABC)
+ │    ├── IQROutlierDetector
+ │    └── ZScoreOutlierDetector
+ ├── MissingValueImputer
+ ├── DateAmbiguityScanner
+ ├── MojibakeFixer
+ └── MarkupStripper
 
-CleaningPipeline ◆── contains ──> BaseCleaner (1..*)
-CleaningPipeline ◆── has ───────> CleaningReport
-         ▲
-         │ (inherits)
-CleaningHistory ◆── contains ──> CleaningStep (1..*)
-CleaningStep     ◆── has ───────> BaseCleaner (the cleaner that ran)
-                 ◆── has ───────> a before-step DataFrame snapshot
+CleaningPipeline          ──has-many──> BaseCleaner, ──has-one──> CleaningReport
+ └── CleaningHistory (extends CleaningPipeline)
+      └── ──has-many──> CleaningStep ──wraps──> BaseCleaner
 ```
 
-| OOP Concept | How PuriPyts Applies It |
-|---|---|
-| **Encapsulation** | Protected attributes (`_strategy`, `_log`, `_steps`, ...) read through `@property` accessors |
-| **Inheritance** | All four cleaners extend the abstract `BaseCleaner`; `CleaningHistory` extends `CleaningPipeline` |
-| **Polymorphism** | Each cleaner overrides `clean()`; the pipeline/history runs any cleaner the same way; `+` is overloaded |
-| **Dunder methods** | `__repr__`, `__eq__`, `__call__`, `__add__`, `__len__`, `__iter__`, `__getitem__`, `__str__` (across `BaseCleaner`, `CleaningPipeline`, `CleaningReport`, `CleaningHistory`, and `CleaningStep`) |
-| **Composition** | `CleaningPipeline` contains cleaners and a `CleaningReport`; `CleaningHistory` contains `CleaningStep` objects; each `CleaningStep` contains the cleaner it ran plus a data snapshot |
+## Where the OOP requirements show up
 
----
+| Requirement       | Where |
+|--------------------|-------|
+| 3+ classes          | 15 classes across the package |
+| Encapsulation       | every cleaner keeps its settings in `_private` attributes behind read-only `@property` getters, with validation in the constructor |
+| Inheritance         | `OutlierDetector` → `IQROutlierDetector` / `ZScoreOutlierDetector`; every cleaner → `BaseCleaner`; `CleaningHistory` → `CleaningPipeline` |
+| Polymorphism        | `CleaningPipeline.run()` calls `.clean(df)` on whatever cleaner it's holding without caring which subclass it is; `OutlierDetector._bounds()` is overridden differently by each subclass (template method) |
+| 3+ dunder methods   | `__repr__`, `__eq__`, `__call__`, `__len__`, `__iter__`, `__getitem__`, `__add__`, `__str__` across the classes |
+| Composition         | `NearDuplicateDetector` / `CategoryNormalizer` *have a* `StringMatcher`; `CleaningPipeline` *has a* `CleaningReport`; `CleaningHistory` *has many* `CleaningStep` |
+| 5+ useful methods   | every class has several beyond `__init__` - see the examples |
 
-## Project Structure
+## Project structure
 
 ```
 PuriPyts/
-├── puripyts/
-│   ├── __init__.py      # package exports and version
-│   ├── base.py          # BaseCleaner (abstract parent class)
-│   ├── missing.py       # MissingValueHandler
-│   ├── duplicates.py    # DuplicateRemover
-│   ├── outliers.py      # OutlierHandler
-│   ├── text.py          # TextNormalizer
-│   ├── pipeline.py      # CleaningPipeline
-│   ├── history.py       # CleaningHistory, CleaningStep (undo / replay / diff)
-│   └── report.py        # CleaningReport
-├── tests/               # pytest unit, integration, and smoke tests
-├── examples/            # demonstration scripts
-├── data/
-│   └── sample_messy.csv # sample dataset used by the demos
+├── src/
+│   └── puripyts/
+│       ├── __init__.py
+│       ├── base.py          # BaseCleaner
+│       ├── matching.py      # StringMatcher (Levenshtein + Jaccard)
+│       ├── duplicates.py    # NearDuplicateDetector
+│       ├── categories.py    # CategoryNormalizer
+│       ├── outliers.py      # OutlierDetector, IQR/ZScore
+│       ├── missing.py       # MissingValueImputer
+│       ├── dates.py         # DateAmbiguityScanner
+│       ├── encoding.py      # MojibakeFixer
+│       ├── markup.py        # MarkupStripper
+│       ├── pipeline.py      # CleaningPipeline
+│       ├── history.py       # CleaningHistory, CleaningStep
+│       └── report.py        # CleaningReport
+├── tests/                   # pytest, one file per module
+├── examples/                # 01-05, one per feature area
+├── data/                    # sample CSV + HTML used by the demos
 ├── demo.py
-├── pyproject.toml       # package metadata and pytest settings
-├── requirements.txt
-├── requirements-dev.txt
-├── LICENSE
+├── pyproject.toml
 └── README.md
 ```
 
----
+We're using the `src/` layout (package code lives under `src/puripyts/`,
+not directly at the repo root) since that's the layout PyPI's own
+packaging guide recommends - it stops the tests from accidentally importing
+the package straight out of the working directory instead of the installed
+one.
+
+## Running the tests
+
+```bash
+pip install -e ".[dev]"   # or: pip install -r requirements-dev.txt
+pytest -q
+```
 
 ## Contributors
 
-**Group 4, DS2B**
-
-| Member | Role |
-|---|---|
-| Hariette Edelweiss Marilao | Group Leader: BaseCleaner, CleaningPipeline, CleaningReport |
-| Nyljohn R. Abalde | Developer: MissingValueHandler, DuplicateRemover |
-| Vince Reyland C. Valmoria | Developer: OutlierHandler, TextNormalizer |
-| Joven P. Cabañez | Documentation: UML diagram, narrative reports |
-
----
+- Hariette Edelweiss Marilao (DS2B-G4, group leader)
+- Nyljohn R. Abalde
+- Vince Reyland C. Valmoria
+- Joven P. Cabañez
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+MIT - see [LICENSE](LICENSE).

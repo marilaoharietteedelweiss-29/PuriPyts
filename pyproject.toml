@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "puripyts"
-version = "0.2.0"
-description = "A Python library that makes pandas data-cleaning reversible and auditable: undo, replay, and diff your cleaning steps."
+version = "1.0.0"
+description = "A data cleaning library with hand-rolled fuzzy matching, outlier detection, and undo/replay for pandas DataFrames, plus basic unstructured text cleaning."
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "MIT" }
@@ -15,7 +15,7 @@ authors = [
     { name = "Vince Reyland C. Valmoria" },
     { name = "Joven P. Cabañez" },
 ]
-keywords = ["data cleaning", "pandas", "undo", "data lineage", "missing values", "outliers", "duplicates", "oop"]
+keywords = ["data cleaning", "pandas", "fuzzy matching", "outliers", "undo", "oop"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -29,14 +29,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "pytest-cov"]
 
 [project.urls]
 Repository = "https://github.com/marilaoharietteedelweiss-29/PuriPyts"
 
-[tool.setuptools]
-packages = ["puripyts"]
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = ["src"]

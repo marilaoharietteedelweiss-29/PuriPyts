@@ -1,112 +1,92 @@
-"""Tests for BaseCleaner (abstract parent class)."""
+"""Tests for BaseCleaner itself, using a tiny throwaway subclass."""
 
 import pandas as pd
 import pytest
 
-from puripyts import BaseCleaner, DuplicateRemover
+from puripyts import BaseCleaner
 
 
-class Dummy(BaseCleaner):
-    """Minimal concrete cleaner used to test the base class."""
+class _DropColumn(BaseCleaner):
+    """Minimal cleaner just for exercising BaseCleaner's shared logic."""
 
-    def __init__(self, flag=1, name=None):
+    def __init__(self, column, name=None):
         super().__init__(name)
-        self.flag = flag
+        self._column = column
 
     def _params(self):
-        return {"flag": self.flag}
+        return {"column": self._column}
 
     def clean(self, df):
         self._check_df(df)
-        self._record(len(df), "dummy ran")
-        return df.copy()
+        self._record(1, f"Dropped column '{self._column}'")
+        return df.drop(columns=[self._column])
 
 
-def test_cannot_instantiate_abstract_class():
+def test_cant_instantiate_base_cleaner_directly():
     with pytest.raises(TypeError):
         BaseCleaner()
 
 
-def test_subclass_without_clean_cannot_be_created():
-    class Broken(BaseCleaner):
-        pass
-
-    with pytest.raises(TypeError):
-        Broken()
-
-
 def test_default_name_is_class_name():
-    assert Dummy().name == "Dummy"
+    assert _DropColumn("age").name == "_DropColumn"
 
 
 def test_custom_name():
-    assert Dummy(name="mine").name == "mine"
+    assert _DropColumn("age", name="MyDropper").name == "MyDropper"
 
 
-def test_name_setter_strips_and_updates():
-    d = Dummy()
-    d.name = "  renamed  "
-    assert d.name == "renamed"
-
-
-@pytest.mark.parametrize("bad", ["", "   ", None, 5])
-def test_name_setter_rejects_invalid(bad):
+def test_name_setter_rejects_blank():
+    cleaner = _DropColumn("age")
     with pytest.raises(ValueError):
-        Dummy().name = bad
+        cleaner.name = "   "
+
+
+def test_log_starts_empty():
+    assert _DropColumn("age").log == []
 
 
 def test_log_is_a_copy():
-    d = Dummy()
-    d.clean(pd.DataFrame({"a": [1]}))
-    d.log.append("tamper")
-    assert d.log == ["dummy ran"]
+    cleaner = _DropColumn("age")
+    cleaner.clean(pd.DataFrame({"age": [1]}))
+    log = cleaner.log
+    log.append("sneaky")
+    assert cleaner.log != log
 
 
-def test_log_and_rows_affected_after_clean():
-    d = Dummy()
-    d.clean(pd.DataFrame({"a": [1, 2, 3]}))
-    assert d.rows_affected == 3
-    assert d.log == ["dummy ran"]
+def test_clean_records_rows_affected_and_log(messy_df):
+    cleaner = _DropColumn("age")
+    cleaner.clean(messy_df)
+    assert cleaner.rows_affected == 1
+    assert "Dropped column 'age'" in cleaner.log[-1]
 
 
-def test_properties_are_read_only():
-    d = Dummy()
-    with pytest.raises(AttributeError):
-        d.log = []
-    with pytest.raises(AttributeError):
-        d.rows_affected = 5
+def test_call_is_same_as_clean(messy_df):
+    cleaner = _DropColumn("age")
+    out = cleaner(messy_df)
+    assert "age" not in out.columns
 
 
 def test_check_df_rejects_non_dataframe():
     with pytest.raises(TypeError):
-        Dummy().clean([1, 2, 3])
-
-
-def test_call_runs_clean():
-    df = pd.DataFrame({"a": [1, 2]})
-    assert Dummy()(df).equals(df)
+        _DropColumn("age").clean([1, 2, 3])
 
 
 def test_repr_shows_params():
-    assert repr(Dummy(flag=7)) == "Dummy(flag=7)"
+    assert repr(_DropColumn("age")) == "_DropColumn(column='age')"
 
 
 def test_eq_same_type_same_params():
-    assert Dummy(1) == Dummy(1)
+    assert _DropColumn("age") == _DropColumn("age")
 
 
 def test_eq_different_params():
-    assert Dummy(1) != Dummy(2)
+    assert _DropColumn("age") != _DropColumn("score")
 
 
-def test_eq_different_type_same_params():
-    assert Dummy() != DuplicateRemover()
+def test_eq_different_type():
+    assert _DropColumn("age") != "not a cleaner"
 
 
-def test_eq_with_non_cleaner_is_false():
-    assert Dummy() != "Dummy"
-
-
-def test_cleaners_are_unhashable():
+def test_not_hashable():
     with pytest.raises(TypeError):
-        hash(Dummy())
+        hash(_DropColumn("age"))

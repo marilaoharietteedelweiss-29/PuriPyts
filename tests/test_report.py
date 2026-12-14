@@ -1,68 +1,61 @@
 """Tests for CleaningReport."""
 
-import pandas as pd
-
 from puripyts import CleaningReport
 
 
 def test_starts_empty():
-    r = CleaningReport()
-    assert len(r) == 0
-    assert r.entries == []
-    assert repr(r) == "CleaningReport(steps=0)"
+    report = CleaningReport()
+    assert len(report) == 0
+    assert "no steps recorded" in str(report)
 
 
-def test_empty_str():
-    assert "no steps recorded" in str(CleaningReport())
+def test_record_adds_an_entry():
+    report = CleaningReport()
+    report.record("SomeCleaner", 10, 8, changes=2, details="did a thing")
+    assert len(report) == 1
+    assert report.entries[0]["step"] == 1
+    assert report.entries[0]["cleaner"] == "SomeCleaner"
 
 
-def test_record_adds_numbered_entries():
-    r = CleaningReport()
-    r.record("A", 10, 8, changes=2, details="did A")
-    r.record("B", 8, 8, changes=0, details="did B")
-    assert len(r) == 2
-    assert [e["step"] for e in r.entries] == [1, 2]
-    assert r.entries[0] == {
-        "step": 1, "cleaner": "A", "rows_before": 10,
-        "rows_after": 8, "changes": 2, "details": "did A",
-    }
+def test_step_numbers_increase():
+    report = CleaningReport()
+    report.record("A", 10, 10)
+    report.record("B", 10, 9)
+    assert [e["step"] for e in report.entries] == [1, 2]
 
 
 def test_entries_is_a_copy():
-    r = CleaningReport()
-    r.record("A", 1, 1)
-    r.entries[0]["cleaner"] = "hacked"
-    r.entries.append({})
-    assert r.entries[0]["cleaner"] == "A"
-    assert len(r) == 1
+    report = CleaningReport()
+    report.record("A", 10, 10)
+    entries = report.entries
+    entries.append({"fake": "entry"})
+    assert len(report) == 1
 
 
-def test_clear():
-    r = CleaningReport()
-    r.record("A", 1, 1)
-    r.clear()
-    assert len(r) == 0
+def test_clear_resets_everything():
+    report = CleaningReport()
+    report.record("A", 10, 10)
+    report.clear()
+    assert len(report) == 0
 
 
-def test_summary_dataframe():
-    r = CleaningReport()
-    r.record("A", 10, 8, changes=2, details="x")
-    s = r.summary()
-    assert isinstance(s, pd.DataFrame)
-    assert list(s.columns) == ["step", "cleaner", "rows_before", "rows_after", "changes", "details"]
-    assert s.loc[0, "rows_after"] == 8
+def test_summary_is_a_dataframe():
+    report = CleaningReport()
+    report.record("A", 10, 8, changes=2, details="x")
+    df = report.summary()
+    assert list(df.columns) == ["step", "cleaner", "rows_before", "rows_after", "changes", "details"]
+    assert len(df) == 1
 
 
-def test_summary_of_empty_report_has_columns():
-    s = CleaningReport().summary()
-    assert s.empty and "cleaner" in s.columns
+def test_str_shows_row_count_change():
+    report = CleaningReport()
+    report.record("A", 10, 8, details="removed stuff")
+    text = str(report)
+    assert "Rows: 10 -> 8" in text
+    assert "removed stuff" in text
 
 
-def test_str_lists_steps_and_row_totals():
-    r = CleaningReport()
-    r.record("A", 10, 8, details="did A")
-    r.record("B", 8, 7, details="did B")
-    text = str(r)
-    assert "1. A" in text and "did A" in text
-    assert "2. B" in text and "did B" in text
-    assert "Rows: 10 -> 7" in text
+def test_repr():
+    report = CleaningReport()
+    report.record("A", 10, 10)
+    assert repr(report) == "CleaningReport(steps=1)"

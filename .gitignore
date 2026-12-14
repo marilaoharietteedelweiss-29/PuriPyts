@@ -7,7 +7,7 @@ dist/
 .coverage
 htmlcov/
 
-# Local research notes/reports used while deciding on this feature direction;
+# Local research notes/reports used while deciding on the project direction;
 # not part of the submitted package.
 /research_notes/
 /reports/

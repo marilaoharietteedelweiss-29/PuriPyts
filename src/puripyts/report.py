@@ -1,38 +1,29 @@
-"""Summary of what a cleaning pipeline changed."""
+"""
+CleaningReport - keeps track of what happened during a pipeline/history run.
+
+Pretty simple class, basically just a list of dicts with a couple of nice
+ways to view it (printed summary, or as a DataFrame).
+"""
 
 import pandas as pd
 
 
 class CleaningReport:
-    """Record what each cleaning step did.
-
-    A :class:`CleaningPipeline` fills this report as it runs, one entry per
-    cleaner. Print the report to see a readable summary, or call
-    :meth:`summary` to get the same information as a DataFrame.
-
-    Example:
-        >>> print(pipeline.report)
+    """Holds one entry per cleaning step. Filled in automatically by
+    CleaningPipeline / CleaningHistory as they run - you don't normally
+    build or call .record() on this yourself.
     """
 
     def __init__(self):
-        """Create an empty report."""
         self._entries = []
 
     @property
     def entries(self):
-        """list[dict]: A copy of the recorded steps."""
+        """Copy of the recorded steps (list of dicts)."""
         return [dict(e) for e in self._entries]
 
     def record(self, name, before, after, changes=0, details=""):
-        """Add one cleaning step to the report.
-
-        Args:
-            name (str): The cleaner's name.
-            before (int): Number of rows before the step.
-            after (int): Number of rows after the step.
-            changes (int): Rows or values changed by the step.
-            details (str): A short description of what happened.
-        """
+        """Add one step's results to the report."""
         self._entries.append({
             "step": len(self._entries) + 1,
             "cleaner": name,
@@ -43,24 +34,20 @@ class CleaningReport:
         })
 
     def clear(self):
-        """Remove all recorded steps."""
+        """Wipe every recorded step - called at the start of a new run."""
         self._entries.clear()
 
     def summary(self):
-        """Return the report as a table.
-
-        Returns:
-            pandas.DataFrame: One row per cleaning step.
-        """
+        """Same info as above, but as a DataFrame so it's easier to inspect/export."""
         columns = ["step", "cleaner", "rows_before", "rows_after", "changes", "details"]
         return pd.DataFrame(self._entries, columns=columns)
 
     def __len__(self):
-        """Return the number of recorded steps."""
+        """Number of steps recorded."""
         return len(self._entries)
 
     def __str__(self):
-        """Return a readable summary of every step."""
+        """A readable, printable version of the report."""
         if not self._entries:
             return "Cleaning Report: no steps recorded yet."
         line = "-" * 60
@@ -72,5 +59,5 @@ class CleaningReport:
         return "\n".join(rows)
 
     def __repr__(self):
-        """Return a short representation, e.g. ``CleaningReport(steps=3)``."""
+        """Short form, e.g. CleaningReport(steps=3)."""
         return f"CleaningReport(steps={len(self._entries)})"

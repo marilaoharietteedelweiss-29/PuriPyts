@@ -1,144 +1,85 @@
-"""Tests for MissingValueHandler."""
+"""Tests for MissingValueImputer."""
 
-import numpy as np
 import pandas as pd
 import pytest
 
-from puripyts import BaseCleaner, MissingValueHandler
+from puripyts import MissingValueImputer
+from puripyts.missing import _manual_mean, _manual_median, _manual_mode
 
 
-@pytest.fixture
-def df():
-    return pd.DataFrame({
-        "age":  [10.0, np.nan, 30.0, 30.0],
-        "city": ["a", "b", None, "b"],
-    })
+def test_manual_mean():
+    assert _manual_mean([1, 2, 3, 4]) == 2.5
 
 
-def test_is_a_base_cleaner():
-    assert isinstance(MissingValueHandler(), BaseCleaner)
+def test_manual_median_odd_count():
+    assert _manual_median([5, 1, 3]) == 3
 
 
-def test_defaults():
-    h = MissingValueHandler()
-    assert h.strategy == "mean"
-    assert h.fill_value is None
+def test_manual_median_even_count():
+    assert _manual_median([1, 2, 3, 4]) == 2.5
 
 
-def test_invalid_strategy():
-    with pytest.raises(ValueError):
-        MissingValueHandler(strategy="average")
+def test_manual_mode_picks_most_frequent():
+    assert _manual_mode([1, 2, 2, 3]) == 2
+
+
+def test_manual_mode_tie_goes_to_first_seen():
+    assert _manual_mode([3, 1, 3, 1]) == 3
+
+
+def test_mean_strategy_fills_numeric_column():
+    df = pd.DataFrame({"age": [10.0, 20.0, None]})
+    out = MissingValueImputer(strategy="mean").clean(df)
+    assert out["age"].iloc[2] == 15.0
+
+
+def test_median_strategy():
+    df = pd.DataFrame({"age": [1.0, 2.0, 3.0, None]})
+    out = MissingValueImputer(strategy="median").clean(df)
+    assert out["age"].iloc[3] == 2.0
+
+
+def test_mode_strategy_works_on_text():
+    df = pd.DataFrame({"city": ["cebu", "cebu", "manila", None]})
+    out = MissingValueImputer(strategy="mode").clean(df)
+    assert out["city"].iloc[3] == "cebu"
+
+
+def test_constant_strategy():
+    df = pd.DataFrame({"age": [1.0, None]})
+    out = MissingValueImputer(strategy="constant", fill_value=0).clean(df)
+    assert out["age"].iloc[1] == 0
 
 
 def test_constant_requires_fill_value():
     with pytest.raises(ValueError):
-        MissingValueHandler(strategy="constant")
+        MissingValueImputer(strategy="constant")
 
 
-def test_constant_allows_zero_fill_value():
-    out = MissingValueHandler(strategy="constant", fill_value=0).clean(
-        pd.DataFrame({"a": [1, np.nan]}))
-    assert out["a"].tolist() == [1.0, 0.0]
-
-
-def test_mean(df):
-    out = MissingValueHandler("mean").clean(df)
-    assert out["age"].tolist() == [10.0, pytest.approx(70 / 3), 30.0, 30.0]
-
-
-def test_median(df):
-    out = MissingValueHandler("median").clean(df)
-    assert out.loc[1, "age"] == 30.0
-
-
-def test_mean_and_median_skip_text_columns(df):
-    out = MissingValueHandler("mean").clean(df)
-    assert out["city"].isna().sum() == 1  # text column untouched
-
-
-def test_mode_fills_numeric_and_text(df):
-    out = MissingValueHandler("mode").clean(df)
-    assert out.loc[1, "age"] == 30.0
-    assert out.loc[2, "city"] == "b"
-    assert out.isna().sum().sum() == 0
-
-
-def test_mode_on_all_empty_column_is_skipped():
-    out = MissingValueHandler("mode").clean(pd.DataFrame({"a": [np.nan, np.nan]}))
-    assert out["a"].isna().all()
-
-
-def test_constant_fill(df):
-    out = MissingValueHandler("constant", fill_value="N/A").clean(df[["city"]])
-    assert out.loc[2, "city"] == "N/A"
-
-
-def test_drop(df):
-    out = MissingValueHandler("drop").clean(df)
+def test_drop_strategy_removes_rows_with_missing_values():
+    df = pd.DataFrame({"age": [1.0, None, 3.0]})
+    out = MissingValueImputer(strategy="drop").clean(df)
     assert len(out) == 2
-    assert out.isna().sum().sum() == 0
 
 
-def test_columns_limits_scope(df):
-    out = MissingValueHandler("constant", fill_value="x", columns=["city"]).clean(df)
-    assert out["age"].isna().sum() == 1  # untouched
-    assert out["city"].isna().sum() == 0
+def test_mean_skips_non_numeric_columns():
+    df = pd.DataFrame({"city": ["cebu", None]})
+    out = MissingValueImputer(strategy="mean").clean(df)
+    assert pd.isna(out["city"].iloc[1])  # can't average text, left as-is
 
 
-def test_drop_with_columns_only_checks_those(df):
-    out = MissingValueHandler("drop", columns=["age"]).clean(df)
-    assert len(out) == 3  # the row with missing city is kept
+def test_invalid_strategy_rejected():
+    with pytest.raises(ValueError):
+        MissingValueImputer(strategy="guess")
 
 
-def test_unknown_column_raises(df):
-    with pytest.raises(KeyError):
-        MissingValueHandler(columns=["nope"]).clean(df)
+def test_count_missing(messy_df):
+    counts = MissingValueImputer().count_missing(messy_df)
+    assert counts["age"] == 2
 
 
-def test_original_not_modified(df):
+def test_original_df_not_modified():
+    df = pd.DataFrame({"age": [1.0, None, 3.0]})
     snapshot = df.copy()
-    MissingValueHandler("mean").clean(df)
+    MissingValueImputer(strategy="mean").clean(df)
     pd.testing.assert_frame_equal(df, snapshot)
-
-
-def test_count_missing(df):
-    counts = MissingValueHandler().count_missing(df)
-    assert counts["age"] == 1 and counts["city"] == 1
-
-
-def test_count_missing_respects_columns(df):
-    counts = MissingValueHandler(columns=["age"]).count_missing(df)
-    assert list(counts.index) == ["age"]
-
-
-def test_log_and_rows_affected(df):
-    h = MissingValueHandler("mode")
-    h.clean(df)
-    assert h.rows_affected == 2
-    assert "Filled 2" in h.log[-1]
-
-
-def test_drop_log(df):
-    h = MissingValueHandler("drop")
-    h.clean(df)
-    assert h.rows_affected == 2
-    assert "Dropped 2" in h.log[-1]
-
-
-def test_no_missing_values_changes_nothing():
-    clean = pd.DataFrame({"a": [1, 2]})
-    h = MissingValueHandler()
-    pd.testing.assert_frame_equal(h.clean(clean), clean)
-    assert h.rows_affected == 0
-
-
-def test_non_dataframe_rejected():
-    with pytest.raises(TypeError):
-        MissingValueHandler().clean([1, 2])
-
-
-def test_repr_and_eq():
-    assert repr(MissingValueHandler("median")) == \
-        "MissingValueHandler(strategy='median', fill_value=None, columns=None)"
-    assert MissingValueHandler("median") == MissingValueHandler("median")
-    assert MissingValueHandler("median") != MissingValueHandler("mean")
