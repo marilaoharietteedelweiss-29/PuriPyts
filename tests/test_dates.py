@@ -60,3 +60,29 @@ def test_invalid_assume_rejected():
 def test_missing_column_raises(dates_df):
     with pytest.raises(KeyError):
         DateAmbiguityScanner("nope").clean(dates_df)
+
+
+def test_invalid_calendar_dates():
+    """Ensure invalid dates are not resolved into ISO format."""
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "date": [
+            "2024-02-30",
+            "2024-13-01",
+            "31/04/2024",
+            "2024-02-29",
+            "03/04/2024"
+        ]
+    })
+
+    scanner = DateAmbiguityScanner("date", assume="day_first")
+    result = scanner.clean(df)
+
+    assert result["date_iso"].tolist() == [
+        None, None, None, "2024-02-29", "2024-04-03"
+    ]
+
+    assert result["date_ambiguous"].tolist() == [
+        False, False, False, False, True
+    ]
