@@ -74,3 +74,28 @@ def test_repr_and_eq():
     b = NearDuplicateDetector(subset=["name"], threshold=0.9)
     assert a == b
     assert "NearDuplicateDetector" in repr(a)
+
+
+def test_repeated_index_labels():
+    """Ensure duplicate removal works with repeated index labels."""
+    df = pd.DataFrame(
+        {"name": ["Ana", "Ben", "Ana"]},
+        index=[0, 0, 1]
+    )
+
+    result = NearDuplicateDetector().clean(df)
+
+    assert result["name"].tolist() == ["Ana", "Ben"]
+    assert result.index.tolist() == [0, 0]
+
+
+def test_different_column_values():
+    """Ensure different column values are not treated as duplicates."""
+    df = pd.DataFrame({
+        "first": ["Hello World", "Hello"],
+        "second": ["Data", "World Data"]
+    })
+
+    result = NearDuplicateDetector().clean(df)
+
+    assert result.equals(df)
