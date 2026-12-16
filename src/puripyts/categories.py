@@ -1,67 +1,70 @@
 """
-CategoryNormalizer - cleans up messy category/text columns where the same
-real value got typed in different ways.
+CategoryNormalizer - standardizes inconsistent category values.
 
-Classic example: a "status" column with "n/a", "N/A", "NA", "not
-applicable" all meaning the same thing, or a "city" column with typos.
-pandas has nothing built in for this - you'd normally have to write your
-own .replace() dictionary by hand and hope you caught every variant. This
-automates finding those variants using the same StringMatcher used by
-NearDuplicateDetector (that's the whole reason we pulled StringMatcher out
-into its own class instead of writing it twice).
+Values such as "active", "Active", and "ACTIVE" may represent the
+same category. This cleaner uses StringMatcher to group similar
+values and select a consistent spelling while preserving missing data.
 """
 
 from collections import Counter
+
+import pandas as pd
 
 from .base import BaseCleaner
 from .matching import StringMatcher
 
 
 class CategoryNormalizer(BaseCleaner):
-    """Groups similar values in a column and replaces them with one canonical spelling.
+    """Groups similar values and replaces them with a canonical spelling.
 
     Args:
-        column: the column to clean.
-        canonical: optional list of "correct" values to snap close matches
-            onto. If not given, we figure out the canonical spelling
-            ourselves (the most common value in each group of similar
-            values wins).
-        threshold: how similar two values need to be to get grouped
-            together. Same scale as StringMatcher.similarity (0-1).
-        matcher: a StringMatcher instance, or we make a default one.
+        column: The column to clean.
+        canonical: Optional list of preferred category values.
+            If not provided, the most common spelling is selected.
+        threshold: Minimum similarity required to group values.
+        matcher: Optional StringMatcher instance.
+        name: Optional label for the cleaner.
     """
 
     def __init__(self, column, canonical=None, threshold=0.8, matcher=None, name=None):
+        """Initialize the category normalizer and validate its settings."""
         super().__init__(name)
         if not 0 < threshold <= 1:
             raise ValueError("threshold must be between 0 (exclusive) and 1")
+
         self._column = column
         self._canonical = list(canonical) if canonical is not None else None
         self._threshold = float(threshold)
         self._matcher = matcher if matcher is not None else StringMatcher()
-        self._mapping = {}  # filled in after clean() runs, see .mapping property
+        self._mapping = {}
 
     @property
     def column(self):
+        """Return the column selected for normalization."""
         return self._column
 
     @property
     def canonical(self):
+        """Return a copy of the preferred category values."""
         return None if self._canonical is None else list(self._canonical)
 
     @property
     def threshold(self):
+        """Return the minimum similarity required to group values."""
         return self._threshold
 
     @property
     def mapping(self):
-        """What got replaced with what, from the last clean() call. Mostly for debugging/reports."""
+        """Return the value replacements from the latest cleaning operation."""
         return dict(self._mapping)
 
     def _params(self):
-        return {"column": self._column, "canonical": self._canonical, "threshold": self._threshold}
+        """Return settings used for object representation and equality."""
+        return {"column": self._column, "canonical": self._canonical,
+                "threshold": self._threshold}
 
     def _build_mapping_against_canonical(self, values):
+        """Match each value to the closest preferred category."""
         mapping = {}
         for value in values:
             best, best_score = value, 0.0
@@ -73,34 +76,34 @@ class CategoryNormalizer(BaseCleaner):
         return mapping
 
     def _build_mapping_auto(self, values):
-        # count how often each exact value shows up so we can pick the most
-        # common spelling as the "canonical" one for each cluster
+        """Group similar values and select the most common spelling."""
         counts = Counter(values)
         clusters = self._matcher.cluster(list(counts.keys()), self._threshold)
 
-        # clusters maps value -> representative (whichever value was seen
-        # first in that group). We want the MOST COMMON value in the group
-        # to be canonical instead, not just whichever came first.
         groups = {}
         for value, rep in clusters.items():
             groups.setdefault(rep, []).append(value)
 
         mapping = {}
-        for rep, members in groups.items():
+        for members in groups.values():
             winner = max(members, key=lambda v: counts[v])
             for member in members:
                 mapping[member] = winner
         return mapping
 
     def clean(self, df):
-        """Replace messy values in the target column with their canonical form."""
+        """Normalize category values while preserving missing data.
+
+        Builds a mapping using custom similarity comparisons and applies
+        the replacements without modifying the original dataset.
+        """
         self._check_df(df)
         if self._column not in df.columns:
             raise KeyError(f"column not found in DataFrame: {self._column!r}")
 
         result = df.copy()
-        series = result[self._column]
-        all_values = series.dropna().astype(str).tolist()  # keep repeats - we need counts
+        values = list(result[self._column])
+        all_values = [str(value) for value in values if not pd.isna(value)]
 
         if self._canonical:
             self._mapping = self._build_mapping_against_canonical(set(all_values))
@@ -108,16 +111,18 @@ class CategoryNormalizer(BaseCleaner):
             self._mapping = self._build_mapping_auto(all_values)
 
         changed = 0
+        cleaned = []
 
-        def apply_mapping(value):
-            nonlocal changed
-            if value is None or (isinstance(value, float) and value != value):  # NaN check
-                return value
+        for value in values:
+            if pd.isna(value):
+                cleaned.append(value)
+                continue
+
             replacement = self._mapping.get(str(value), value)
             if replacement != value:
                 changed += 1
-            return replacement
+            cleaned.append(replacement)
 
-        result[self._column] = series.map(apply_mapping)
+        result[self._column] = cleaned
         self._record(changed, f"Normalized {changed} value(s) in column '{self._column}'")
         return result
