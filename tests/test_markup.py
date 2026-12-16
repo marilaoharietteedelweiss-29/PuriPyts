@@ -72,3 +72,15 @@ def test_original_df_not_modified(html_text):
     snapshot = df.copy()
     MarkupStripper().clean(df)
     pd.testing.assert_frame_equal(df, snapshot)
+
+
+def test_preserves_comparison_symbols():
+    """Ensure comparison symbols are preserved in plain text."""
+    text = "2 < 3 and 5 > 4"
+    assert strip_markup(text) == text
+
+
+def test_preserves_content_of_similar_tag_names():
+    """Ensure similar tag names do not trigger script removal."""
+    text = "<scripture>Keep this</scripture>"
+    assert strip_markup(text) == "Keep this"
