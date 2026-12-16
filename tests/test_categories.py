@@ -57,3 +57,21 @@ def test_repr_and_eq():
     b = CategoryNormalizer("status", threshold=0.8)
     assert a == b
     assert "CategoryNormalizer" in repr(a)
+
+
+def test_preserves_missing_values():
+    """Ensure missing values are preserved during normalization."""
+    df = pd.DataFrame({
+        "status": ["Active", "active", pd.NA, "ACTIVE", None]
+    })
+
+    cleaner = CategoryNormalizer(
+        column="status",
+        canonical=["Active"]
+    )
+
+    result = cleaner.clean(df)
+
+    assert result["status"].isna().sum() == 2
+    assert result["status"].dropna().tolist() == ["Active"] * 3
+    assert cleaner.rows_affected == 2
