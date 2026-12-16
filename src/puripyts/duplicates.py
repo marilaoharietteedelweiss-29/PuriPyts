@@ -1,12 +1,9 @@
 """
-NearDuplicateDetector - catches duplicate rows that aren't byte-for-byte
-identical.
+NearDuplicateDetector - identifies exact and near-duplicate rows.
 
-pandas' drop_duplicates() only catches EXACT matches. That misses stuff
-like "John Smith" vs "john smith " vs "Jon Smith" (typo) showing up as
-three different people in your data when it's really one. This cleaner
-uses our StringMatcher to catch those too, with an adjustable threshold
-for how close is "close enough".
+Records may contain minor differences in spelling, capitalization,
+or spacing. This cleaner uses our own StringMatcher algorithm to
+detect similar records without relying on pandas cleaning functions.
 """
 
 from .base import BaseCleaner
@@ -14,26 +11,25 @@ from .matching import StringMatcher
 
 
 class NearDuplicateDetector(BaseCleaner):
-    """Finds and removes duplicate rows, exact or near-exact.
+    """Finds and removes exact or near-duplicate rows.
 
     Args:
-        subset: columns to build the comparison key from. Defaults to
-            every column.
-        threshold: how similar two rows need to be (0-1) to count as
-            duplicates. 1.0 means only exact matches (same as pandas'
-            drop_duplicates), anything lower starts catching typos/case
-            differences too. 0.9-0.95 is usually a safe starting point.
-        keep: "first" or "last" - which row in a duplicate group survives.
-        matcher: a StringMatcher to use for comparisons. If you don't pass
-            one we make our own with default settings.
+        subset: Columns to compare. Defaults to all columns.
+        threshold: Required similarity score. A value of 1.0 requires
+            exact matches, while lower values allow near-matches.
+        keep: Retains either the "first" or "last" duplicate record.
+        matcher: StringMatcher used for similarity comparisons.
+        name: Optional label for the cleaner.
     """
 
     def __init__(self, subset=None, threshold=1.0, keep="first", matcher=None, name=None):
+        """Initialize and validate the detector settings."""
         super().__init__(name)
         if not 0 < threshold <= 1:
             raise ValueError("threshold must be between 0 (exclusive) and 1")
         if keep not in ("first", "last"):
-            raise ValueError(f"keep must be 'first' or 'last', got {keep!r}")
+            raise ValueError("keep must be 'first' or 'last'")
+
         self._subset = list(subset) if subset is not None else None
         self._threshold = float(threshold)
         self._keep = keep
@@ -41,69 +37,89 @@ class NearDuplicateDetector(BaseCleaner):
 
     @property
     def subset(self):
+        """Return a copy of the selected comparison columns."""
         return None if self._subset is None else list(self._subset)
 
     @property
     def threshold(self):
+        """Return the minimum similarity required to identify duplicates."""
         return self._threshold
 
     @property
     def keep(self):
+        """Indicate which duplicate record should be retained."""
         return self._keep
 
     @property
     def matcher(self):
+        """Return the StringMatcher used for text comparisons."""
         return self._matcher
 
     def _params(self):
-        return {"subset": self._subset, "threshold": self._threshold, "keep": self._keep}
+        """Return settings used for object representation and equality."""
+        return {"subset": self._subset, "threshold": self._threshold,
+                "keep": self._keep, "matcher": self._matcher}
 
     def _columns(self, df):
+        """Determine which dataset columns will be compared."""
         return self._subset if self._subset is not None else list(df.columns)
 
-    def _signature(self, row, columns):
-        """Turn a row into one string we can run through the matcher."""
-        return " ".join(str(row[c]) for c in columns)
+    def _matches(self, first, second):
+        """Compare corresponding column values separately.
 
-    def find_duplicates(self, df):
-        """Return the groups of rows that were flagged as duplicates of each other.
+        Text values use StringMatcher for fuzzy matching, while
+        non-text values require matching representations.
+        """
+        if self._threshold == 1.0:
+            return repr(first) == repr(second)
 
-        Doesn't remove anything, just useful to see what clean() would act on.
+        for a, b in zip(first, second):
+            if isinstance(a, str) and isinstance(b, str):
+                if not self._matcher.is_match(a, b, self._threshold):
+                    return False
+            elif repr(a) != repr(b):
+                return False
+        return True
 
-        Returns a list of lists of index labels, one inner list per group
-        that has 2+ members.
+    def _find_duplicate_positions(self, df):
+        """Group duplicate rows using positions instead of index labels.
+
+        Each row is compared with the representative of existing groups.
+        Using positions prevents conflicts when index labels are repeated.
         """
         self._check_df(df)
         columns = self._columns(df)
-        signatures = {idx: self._signature(row, columns) for idx, row in df.iterrows()}
+        if not columns:
+            raise ValueError("Select at least one column")
 
-        groups = []  # list of {"rep_idx": idx, "rep_sig": sig, "members": [idx, ...]}
-        for idx, sig in signatures.items():
-            if self._threshold >= 1.0:
-                # fast path: exact match only, no point calling the matcher
-                match = next((g for g in groups if g["rep_sig"] == sig), None)
+        groups = []
+        for pos, row in enumerate(df[columns].itertuples(index=False, name=None)):
+            for group in groups:
+                if self._matches(row, group["row"]):
+                    group["members"].append(pos)
+                    break
             else:
-                match = next(
-                    (g for g in groups if self._matcher.is_match(sig, g["rep_sig"], self._threshold)),
-                    None,
-                )
-            if match is not None:
-                match["members"].append(idx)
-            else:
-                groups.append({"rep_idx": idx, "rep_sig": sig, "members": [idx]})
+                groups.append({"row": row, "members": [pos]})
 
         return [g["members"] for g in groups if len(g["members"]) > 1]
 
-    def clean(self, df):
-        """Drop every duplicate in a group except the one `keep` says to keep."""
-        self._check_df(df)
-        groups = self.find_duplicates(df)
+    def find_duplicates(self, df):
+        """Return groups of duplicate index labels without modifying the dataset."""
+        return [[df.index[i] for i in group]
+                for group in self._find_duplicate_positions(df)]
 
+    def clean(self, df):
+        """Remove duplicates while retaining the first or last record.
+
+        Determines which rows to retain using custom logic and returns
+        a cleaned copy without modifying the original dataset.
+        """
         to_drop = set()
-        for members in groups:
+        for members in self._find_duplicate_positions(df):
             victims = members[1:] if self._keep == "first" else members[:-1]
             to_drop.update(victims)
 
-        result = df.drop(index=list(to_drop))
+        keep_positions = [i for i in range(len(df)) if i not in to_drop]
+        result = df.iloc[keep_positions].copy()
         self._record(len(to_drop), f"Removed {len(to_drop)} near-duplicate row(s)")
         return result
